@@ -13,9 +13,9 @@ const cert = {
 const json = data => Promise.resolve(Response.json(data))
 const list = (row = cert) => json({ items: [row], total: 1 })
 
-function mount(handler) {
+function mount(handler, courses = [course]) {
   const fetch = vi.fn((url, options) => {
-    if (url === '/api/courses') return json([course])
+    if (url === '/api/courses') return json(courses)
     return handler(url, options)
   })
   vi.stubGlobal('fetch', fetch)
@@ -33,7 +33,7 @@ test('切换身份时忽略迟到响应，只显示当前租户本地时间', as
   const pending = Promise.withResolvers()
   mount((url, { headers }) => headers['X-Actor'] === alice ? pending.promise :
     list({ ...cert, serial: 'WEST-8', issue_local: '2026-01-10 21:30' }))
-  screen.getByText('正在加载证书…')
+  await screen.findByText('正在加载证书…')
   fireEvent.change(screen.getByLabelText('管理员'), { target: { value: bob } })
   await screen.findByText('WEST-8')
   await act(async () => pending.resolve(await list()))
@@ -71,7 +71,7 @@ test('第二页导出保留查询、排序和身份，排除分页，排序后�
   expect(fetch.mock.lastCall[0]).toContain('page=2')
   fireEvent.click(screen.getByText('导出 CSV'))
   await waitFor(() => expect(click).toHaveBeenCalledOnce())
-  expect(fetch.mock.lastCall[0]).toBe('/api/certificates/export?q=Alex+Lee&sort=learner_name&order=asc')
+  expect(fetch.mock.lastCall[0]).toBe('/api/certificates/export?course_id=3&q=Alex+Lee&sort=learner_name&order=asc')
   expect(fetch.mock.lastCall[1].headers['X-Actor']).toBe(alice)
   fireEvent.click(screen.getByText('学员'))
   await screen.findByText('EAST-8')
@@ -98,7 +98,7 @@ test('发证禁止连点，网络失败重用原键和正文，逐人失败以�
   fireEvent.click(await screen.findByText('重试本次签发'))
   await screen.findByText('NEW-1')
   screen.getByText('课程未完成')
-  screen.getByText('已有发证记录')
+  screen.getByText('已有有效证书')
   screen.getByText('签发失败')
   const first = issue.mock.calls[0][0]
   expect(first.headers['Idempotency-Key']).toBeTruthy()
@@ -127,4 +127,87 @@ test('详情撤销必须确认，取消无请求，成功同步更新详情与�
   await waitFor(() => expect(screen.getAllByText('已撤销')).toHaveLength(2))
   expect(revoke).toHaveBeenCalledOnce()
   expect(revoke.mock.calls[0][0].body).toBeUndefined()
+})
+
+const courses = [course, { ...course, id: 4, title: 'First Aid' }]
+
+test('首屏等待课程，切课重置页码与批次，保留检索和排序并忽略迟到响应', async () => {
+  const pending = Promise.withResolvers()
+  const fetch = mount(url => {
+    if (url.endsWith('/issue')) return json({ operation_id: 42, outcomes: [] })
+    if (url.includes('page=2')) return pending.promise
+    if (url.includes('course_id=4')) return list({ ...cert, serial: 'OTHER', course_title: 'First Aid' })
+    return json({ items: [cert], total: 21 })
+  }, courses)
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(fetch.mock.lastCall[0]).toBe('/api/courses')
+  await screen.findByText('EAST-8')
+  expect(fetch.mock.lastCall[0]).toContain('course_id=3')
+  fireEvent.click(screen.getByText('批量签发'))
+  await screen.findByText(/批次 #42/)
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Alex' } })
+  await screen.findByText('EAST-8')
+  fireEvent.click(screen.getByText('学员'))
+  await screen.findByText('EAST-8')
+  fireEvent.click(screen.getByLabelText('下一页'))
+  expect(fetch.mock.lastCall[0]).toContain('page=2')
+  fireEvent.change(screen.getByLabelText('课程'), { target: { value: '4' } })
+  expect(fetch.mock.lastCall[0]).toContain('course_id=4&q=Alex&sort=learner_name&order=asc&page=1')
+  await screen.findByText('OTHER')
+  await act(async () => pending.resolve(await list()))
+  screen.getByText('OTHER')
+  expect(screen.queryByText('EAST-8')).toBeNull()
+  expect(screen.queryByText(/批次 #42/)).toBeNull()
+})
+
+test('全部历史可检索旧证书、查看详情、导出无课程过滤，切课恢复本课最新', async () => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  URL.createObjectURL = vi.fn(() => 'blob:test')
+  URL.revokeObjectURL = vi.fn()
+  const old = { ...cert, serial: 'OLD', status: 'revoked' }
+  const fetch = mount(url => {
+    if (url.includes('/export')) return Promise.resolve(new Response('learner_name'))
+    if (url.endsWith('/8')) return json(old)
+    if (url.includes('course_id=4')) return json({ items: [], total: 0 })
+    if (url.includes('q=OLD')) return list(old)
+    return list()
+  }, courses)
+  await screen.findByText('EAST-8')
+  fireEvent.click(screen.getByText('全部历史'))
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'OLD' } })
+  await screen.findByText('OLD')
+  expect(fetch.mock.lastCall[0]).not.toContain('course_id')
+  fireEvent.click(screen.getByText('导出 CSV'))
+  await waitFor(() => expect(click).toHaveBeenCalledOnce())
+  expect(fetch.mock.lastCall[0]).toBe('/api/certificates/export?q=OLD&sort=issue_date&order=desc')
+  fireEvent.click(screen.getByText('详情'))
+  const detail = within(screen.getByRole('dialog'))
+  await detail.findByText('OLD')
+  detail.getByText('已撤销')
+  expect(detail.queryByText('撤销证书')).toBeNull()
+  fireEvent.change(screen.getByLabelText('课程'), { target: { value: '4' } })
+  await screen.findByText('没有匹配的证书')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.getByText('本课最新').getAttribute('aria-pressed')).toBe('true')
+  expect(fetch.mock.lastCall[0]).toContain('course_id=4&q=OLD')
+})
+
+test('已撤销学员重发后，本课最新刷新为新证书', async () => {
+  let issued = false
+  mount(url => {
+    if (url.endsWith('/issue')) {
+      issued = true
+      return json({ operation_id: 55, outcomes: [
+        { learner_id: 1, learner_name: 'Alex Lee', result: 'issued', serial: 'NEW' }
+      ] })
+    }
+    return list(issued ? { ...cert, id: 9, serial: 'NEW' } : { ...cert, status: 'revoked' })
+  })
+  await screen.findByText('已撤销')
+  fireEvent.click(screen.getByText('批量签发'))
+  const table = within(screen.getByRole('table'))
+  await table.findByText('NEW')
+  table.getByText('有效')
+  expect(table.queryByText('EAST-8')).toBeNull()
 })

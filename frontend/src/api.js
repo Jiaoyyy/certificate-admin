@@ -16,10 +16,10 @@ export function explain(error) {
 }
 
 // 更新查询或切换租户后，即使旧响应先于 abort 到达，也只显示当前请求的结果。
-export function useResource(actor, path) {
+export function useResource(actor, path, generation = 0) {
   const [revision, setRevision] = useState(0)
   const [state, setState] = useState({})
-  const key = JSON.stringify([actor, path, revision])
+  const key = JSON.stringify([actor, path, revision, generation])
   useEffect(() => {
     const { signal, abort } = scopedController()
     request(actor, path, { signal })

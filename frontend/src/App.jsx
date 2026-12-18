@@ -29,13 +29,11 @@ function Retry({ error, reload }) {
   return <div role="alert">{error} <button className="link" onClick={reload}>重试</button></div>
 }
 
-function Issuance({ actor, refresh }) {
-  const { data, error, reload } = useResource(actor, '/courses')
-  const [courseId, choose] = useState()
+function Issuance({ actor, refresh, courses, course, choose }) {
+  const { data, error, reload } = courses
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState('')
   const [result, setResult] = useState()
-  const course = data?.find(item => item.id === courseId) ?? data?.[0]
   // 未收到明确响应时保留原始意图。切换课程后回到该课程，仍可安全重试。
   const pending = useRef(new Map())
   async function issue() {
@@ -64,7 +62,7 @@ function Issuance({ actor, refresh }) {
     <div className="issue">
       <div className="intro">
         <h2><Award size={22} />批量发证</h2>
-        <p>仅为已完成课程且从未获证的学员签发。</p>
+        <p>为已完成课程且无有效证书的学员签发。</p>
       </div>
       {error ? <Retry error={error} reload={reload} /> : !course ?
         <span>{data ? '暂无课程' : '正在加载课程…'}</span> :
@@ -89,7 +87,7 @@ function Issuance({ actor, refresh }) {
 }
 
 const reasons = {
-  incomplete: '课程未完成', already_certified: '已有发证记录', issue_failed: '签发失败'
+  incomplete: '课程未完成', already_certified: '已有有效证书', issue_failed: '签发失败'
 }
 const labels = { issued: '已签发', skipped: '已跳过', failed: '失败' }
 
@@ -101,7 +99,7 @@ function Results({ result }) {
         {label} {outcomes.filter(o => o.result === key).length}</span>)}
     </summary>
     {outcomes.some(o => o.result === 'failed') &&
-      <p role="alert">再次点击「批量签发」将以新批次重试，已获证者会跳过。</p>}
+      <p role="alert">再次点击「批量签发」将以新批次重试，持有有效证书者会跳过。</p>}
     <ul>{outcomes.map(item => <li key={item.learner_id}>
       <strong>{item.learner_name}</strong>
       <span>{labels[item.result]}</span>
@@ -118,14 +116,40 @@ function Status({ status }) {
 
 function Console({ actor }) {
   const [query, setQuery] = useState({ q: '', sort: 'issue_date', order: 'desc' })
+  const courses = useResource(actor, '/courses')
+  const [courseId, setCourseId] = useState()
+  const course = courses.data?.find(item => item.id === courseId) ?? courses.data?.[0]
+  const [history, setHistory] = useState(false)
+  const [revision, setRevision] = useState(0)
+
+  function choose(id) {
+    setCourseId(id)
+    setHistory(false)
+  }
+
+  return <main className="wrap">
+    <div className="bar title">
+      <h1>证书管理</h1>
+      <span><Clock3 size={15} />{actors[actor].tenant} · {actors[actor].zone}</span>
+    </div>
+    <Issuance actor={actor} courses={courses} course={course} choose={choose}
+      refresh={() => setRevision(n => n + 1)} />
+    {course && <CertificateList key={history ? 'history' : course.id}
+      actor={actor} course={course} history={history} setHistory={setHistory}
+      query={query} setQuery={setQuery} revision={revision} />}
+  </main>
+}
+
+// 切换课程或视图时重建列表，保留查询与排序，丢弃页码、详情及未完成的下载。
+function CertificateList({ actor, course, history, setHistory, query, setQuery, revision }) {
   const [page, setPage] = useState(1)
   const [detail, setDetail] = useState()
   const [downloading, setDownloading] = useState(false)
   const [failure, setFailure] = useState('')
   const exporting = useRef()
   useEffect(() => () => exporting.current?.abort(), [])
-  const params = new URLSearchParams(query)
-  const list = useResource(actor, '/certificates?' + params + '&page=' + page + '&page_size=20')
+  const params = new URLSearchParams(history ? query : { course_id: course.id, ...query })
+  const list = useResource(actor, '/certificates?' + params + '&page=' + page + '&page_size=20', revision)
   const pages = Math.max(1, Math.ceil((list.data?.total || 0) / 20))
 
   function update(patch) {
@@ -154,13 +178,13 @@ function Console({ actor }) {
     }
   }
 
-  return <main className="wrap">
-    <div className="bar title">
-      <h1>证书管理</h1>
-      <span><Clock3 size={15} />{actors[actor].tenant} · {actors[actor].zone}</span>
-    </div>
-    <Issuance actor={actor} refresh={list.reload} />
+  return <>
     <section className="card" aria-label="证书列表">
+      <div role="group" aria-label="证书范围" className="views">
+        <button aria-pressed={!history} onClick={() => setHistory(false)}>本课最新</button>
+        <button aria-pressed={history} onClick={() => setHistory(true)}>全部历史</button>
+        <span>{history ? '本租户所有课程，含历次签发记录' : course.title + ' · 每名学员仅展示最近一次签发'}</span>
+      </div>
       <div className="toolbar">
         <h2>证书列表 {list.data && <span className="count">{list.data.total}</span>}</h2>
         <label className="search"><Search size={17} />
@@ -209,7 +233,7 @@ function Console({ actor }) {
       </footer>
     </section>
     {detail && <Detail actor={actor} id={detail} refresh={list.reload} close={() => setDetail(null)} />}
-  </main>
+  </>
 }
 
 function Detail({ actor, id, refresh, close }) {
@@ -257,7 +281,7 @@ function Detail({ actor, id, refresh, close }) {
         </dl>
         {failure && <p role="alert">{failure}</p>}
         {row.status === 'valid' && (confirm ? <>
-          <p role="alert">确认撤销这张证书？撤销后无法恢复，也无法补发。</p>
+          <p role="alert">确认撤销这张证书？原证书将失效，可通过批量签发重新发证。</p>
           <div className="actions">
             <button disabled={busy} onClick={() => setConfirm(false)}>取消</button>
             <button className="danger" disabled={busy} onClick={revoke}>{busy ? '撤销中…' : '确认撤销'}</button>

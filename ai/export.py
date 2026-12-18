@@ -9,10 +9,10 @@ SOURCE = Path.home() / ".codex/sessions/2026/12/18"
 SESSIONS = {
     "01a287e1-7b29-7150-8c83-af2317708649": (
         "主 Agent 规划、协调、集成与验证",
-        "b245af1 3cd40e7 e548d46 c102661 28a70eb 7272f65 b2bbe4e 07cbbe0 3eeb093 643d171"),
-    "01a287ef-8619-73f0-946c-468ac11f66c1": ("W 数据、写入与审计", "28a70eb b2bbe4e"),
-    "01a287ef-a0c9-71b0-bc63-9d4d2f040e3c": ("R 查询及导出", "7272f65"),
-    "01a287ef-b66d-77b0-a321-fe07aa03486f": ("U 管理台及交互测试", "07cbbe0"),
+        "b245af1 3cd40e7 e548d46 c102661 28a70eb 7272f65 b2bbe4e 07cbbe0 3eeb093 643d171 06fa4cb 7a70992 d185037 668cc55 3e52b4b 7bc680f 9b2a762 0c983e2"),
+    "01a287ef-8619-73f0-946c-468ac11f66c1": ("W 数据、写入与审计", "28a70eb b2bbe4e d185037"),
+    "01a287ef-a0c9-71b0-bc63-9d4d2f040e3c": ("R 查询及导出", "7272f65 668cc55"),
+    "01a287ef-b66d-77b0-a321-fe07aa03486f": ("U 管理台及交互测试", "07cbbe0 3e52b4b"),
 }
 
 
@@ -43,7 +43,7 @@ def export(sid, purpose, commits):
         if kind in ("custom_tool_call", "function_call"):
             pending.add(payload["call_id"])
         elif kind in ("custom_tool_call_output", "function_call_output"):
-            pending.discard(payload["call_id"])
+            pending.discard(payload.get("call_id"))
         elif kind != "agent_message" and not (
             kind == "message" and payload.get("role") in ("user", "assistant")
         ):

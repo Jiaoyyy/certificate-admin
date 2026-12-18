@@ -16,12 +16,18 @@ FastAPI + 文件型 SQLite，React + Vite。仅用于本地演示。管理员由
 ./verify.sh
 ```
 
-建议先停止开发服务，两个脚本都会执行 npm ci。验证创建隔离库，运行后端测试（含真实 HTTP 十万行验证）、前端组件测试及生产构建。详见 [实测日志](evidence/verification.log)、[真实浏览器记录](evidence/browser.md) 和 [接口契约](openspec/changes/certificate-admin-console/design.md)。
+建议先停止开发服务，两个脚本都会执行 npm ci。验证创建隔离库，运行后端测试（含真实 HTTP 十万行验证）、前端组件测试及生产构建。详见 [第二轮实测日志](evidence/round2/verification.log)、[第二轮浏览器记录](evidence/round2/browser.md) 和 [接口契约](openspec/changes/certificate-admin-console/design.md)。
 
 |身份头 X-Actor|时区|Safety 101 课程 ID|已发证的 Alex Lee|
 |---|---|---|---|
 |alice@east.test|Australia/Sydney|1|1 / E-000001|
 |bob@west.test|Australia/Perth|2|2 / W-000001|
+
+## 课程与历史
+
+「本课最新」按租户、课程和学员 ID 分组，先按 issued_at 降序、再按 id 降序取首行，再过滤、分页。撤销后仍显示已撤销，重新签发后只显示新证。不同学员同名仍保留。切至「全部历史」可跨本租户课程搜索旧序列号、打开详情。两种视图均导出全部匹配页。列表与导出 API 指定 course_id 时为本课最新，省略时保留所有历史。跨租户课程返回 404。
+
+升级旧库前先停止旧版服务。启动时自动在事务中迁移旧版唯一约束，仅限制同一租户、课程、学员的一张有效证。迁移保留证书、操作与审计，不删除已有数据库。校验及回滚证据见 [迁移日志](evidence/round2/migration.log) 和 [自动化测试](tests/test_write.py)。
 
 ## 复现 A1–A7
 
@@ -84,11 +90,17 @@ issue_demo "$alice" demo 1 '{}'
 DB_PATH=data/large.sqlite ./start.sh
 ```
 
-先停止原服务。生成器拒绝默认路径与已有文件。East 100000 张、West 1 张。Alice 搜索 Lee，保持签发日期降序，连续下载两次，均应为 90000 行数据，序列号由 E-000001 起，跳过 10 的倍数。第 2 页下载同样导出全部匹配项。精确计时用 `.venv/bin/python -m pytest -s -k a6`，该测试自建临时大库，在第一份响应传输期间并发请求列表，验证返回 200 且先于下载结束。两份各须在 60 秒内收完并与独立预期逐行一致。
+先停止原服务。生成器拒绝默认路径与已有文件。East 100000 张、West 1 张。Alice 搜索 Lee，保持签发日期降序，连续下载两次，均应为 90000 行数据，序列号由 E-000001 起，跳过 10 的倍数。第 2 页下载同样导出全部匹配项。另外验证三日期无筛选十万行升降序各两次，按独立预期逐行核对。精确计时用 `.venv/bin/python -m pytest -s -k a6`，该测试自建临时大库，在第一份响应传输期间并发请求列表，验证返回 200 且先于下载结束。两份各须在 60 秒内收完并与独立预期逐行一致。
 
 ### A7 撤销
 
-切回原演示库。Alice 打开 E-000001，先取消撤销，确认仍有效，再确认撤销。重复下列请求仍为 revoked，证书 1 只有一条 revoked 审计，历史 issued 保留。撤销后暂不补发。
+切回原演示库。Alice 打开 E-000001，先取消撤销，确认仍有效，再确认撤销。重复下列请求仍为 revoked，证书 1 只有一条 revoked 审计，历史 issued 保留。再次执行 A2 的 demo 键只回放原结果。执行下方第二个请求用新键为 Alex 重新签发，第三个请求仍只作用于旧证。可在「全部历史」搜索旧序列号。
+
+```bash
+issue_demo "$alice" demo 1 '{}'
+issue_demo "$alice" replacement 1 '{}'
+curl -X POST -H "$alice" "$api/certificates/1/revoke"
+```
 
 ```bash
 curl -X POST -H "$alice" "$api/certificates/1/revoke"
@@ -109,9 +121,22 @@ with db.connect() as con:
 PY
 ```
 
+## A2 锁竞争与验证边界
+
+```bash
+PYTHONPATH=. .venv/bin/python evidence/round2/locking.py
+PYTHONPATH=. .venv/bin/python evidence/round2/cross_worker.py
+```
+
+均使用独立临时库。原始标准要求所有同键调用得到同一结果。默认单进程下，已提交结果无需写锁即可回放。未提交首发持锁 6.5 秒时，同键请求通过进程内锁等待后得到相同 200。按键等待占用同步线程，挂起的首发可能造成长等待。
+
+**跨进程长锁未通过 A2**。两个进程不共享该锁，首次操作未提交时，第二个进程约 5.18 秒后返回 503。之后同键重放成功，三表无额外记录。不能把后续成功算作首次通过。对照 [原版](evidence/round2/before.log)、[仅只读复查](evidence/round2/readonly.log)、[单进程协调](evidence/round2/after.log)、[跨进程](evidence/round2/cross_worker.log)。
+
+可选方案按实现和验证工作量粗估。延长 SQLite 等待时间成本低，但仍有超时且会拖慢无关写入。单机按键使用跨进程文件锁成本中等，需处理平台差异及异常退出。跨主机持久化操作状态和等待通知成本高，涉及状态恢复及部署变更。本轮未引入这些机制。
+
 ## 边界及已知问题
 
 - 仅支持固定演示身份和时区。SQLite WAL 仍串行写入，繁忙超时返回 503。操作结果未设过期，客户端刷新页面后会丢失未确认的重试键。
 - SQLite LIKE 的非 ASCII 大小写匹配有限。服务端流式输出，浏览器下载会缓存完整文件。性能数字只代表当前本机。
-- 当前 A1–A7 实测通过。依赖安装有 npm 提示，Starlette 测试客户端有 AnyIO 弃用警告。未覆盖生产部署或真实认证。
+- A1、A3–A7 通过。A2 限定见上。未实施权限分级、审计结构调整或防篡改、异步导出及无实测瓶颈的优化。依赖安装有 npm 提示，Starlette 测试客户端有 AnyIO 弃用警告。未覆盖生产部署或真实认证。
 - [AI 索引](ai/session-index.csv)、[审核决定](ai/decision-log.md)、[导出范围与待办](ai/completeness.md)。最终会话收尾、人工声明和提交由负责人核对。

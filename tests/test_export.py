@@ -113,3 +113,41 @@ def test_a6_large_http_export(client, tmp_path, monkeypatch):
             for n, (actual, oracle) in enumerate(zip(reader, expected, strict=True), 1):
                 assert actual == oracle, f"第 {n} 行不一致"
             print(f"export {run}: {finish-start:.4f}s, {len(payload)} bytes, {len(expected)} rows, 0 mismatches")
+
+        # Change only the throwaway large DB after the original A6 assertions.
+        verify_full_multiday_exports(session)
+
+
+def verify_full_multiday_exports(session):
+    days = ["2026-01-09", "2026-01-11", "2026-01-12"]
+    with db.transaction() as conn:
+        for bucket, utc in [(0, "2026-01-09T12:30:00Z"), (2, "2026-01-11T13:30:00Z")]:
+            conn.execute(
+                """UPDATE certificates SET issued_at=?,issue_date=?
+                   WHERE tenant_id=1 AND CAST(substr(serial,3) AS INTEGER)%3=?""",
+                (utc, days[bucket], bucket),
+            )
+    for order in ("asc", "desc"):
+        # Stable sort starts in ID order. No SQL or implementation helpers in the oracle.
+        numbers = sorted(range(1, 100001), key=lambda n: n % 3, reverse=order == "desc")
+        params = {"sort": "issue_date", "order": order}
+        for run in (1, 2):
+            start = monotonic()
+            response = session.get(EXPORT, params=params)
+            duration = monotonic() - start
+            assert response.status_code == 200 and duration <= 60
+            reader = csv.reader(io.StringIO(response.text))
+            assert next(reader) == HEADER
+            for actual, n in zip(reader, numbers, strict=True):
+                assert actual == ["Alex Lee" if n % 10 else "Other Learner",
+                                  "Safety 101", f"E-{n:06d}", days[n % 3]]
+            print(f"full {order} {run}: {duration:.4f}s, {len(response.content)} bytes, "
+                  "100000 rows, 3 dates, 0 mismatches")
+
+    start = monotonic()
+    response = session.get(EXPORT, params={"course_id": 1})
+    duration = monotonic() - start
+    assert response.status_code == 200 and duration <= 60
+    reader = csv.DictReader(io.StringIO(response.text))
+    assert [r["serial"] for r in reader] == [f"E-{n:06d}" for n in numbers]
+    print(f"course 1: {duration:.4f}s, 100000 latest rows, 0 serial mismatches")

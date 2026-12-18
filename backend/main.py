@@ -18,7 +18,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="证书管理", lifespan=lifespan)
-common = {"q", "sort", "order"}
+common = {"q", "sort", "order", "course_id"}
 allowed = {
     "/api/certificates": common | {"page", "page_size"},
     "/api/certificates/export": common,

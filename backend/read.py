@@ -32,9 +32,27 @@ SOURCE = """FROM certificates c
     WHERE c.tenant_id=?"""
 
 
-def _query(tenant_id: int, q: str, sort: Sort, order: Order):
+def _query(tenant_id: int, q: str, sort: Sort, order: Order, course_id: int | None):
     source = SOURCE
     args = [tenant_id]
+    if course_id is not None:
+        # Validate before starting the CSV response so a missing course still gives 404.
+        with closing(db.connect()) as conn:
+            if not 0 < course_id < 2**63 or conn.execute(
+                "SELECT 1 FROM courses WHERE tenant_id=? AND id=?", (tenant_id, course_id)
+            ).fetchone() is None:
+                raise HTTPException(404, "未找到资源")
+        # UTC timestamps are stored as YYYY-MM-DDTHH:MM:SSZ. Rank before searching.
+        source += """ AND c.id IN (
+            SELECT id FROM (
+                SELECT id, ROW_NUMBER() OVER (
+                    PARTITION BY tenant_id, course_id, learner_id
+                    ORDER BY issued_at DESC, id DESC
+                ) AS position
+                FROM certificates WHERE tenant_id=? AND course_id=?
+            ) WHERE position=1
+        )"""
+        args.extend((tenant_id, course_id))
     if q.strip():
         literal = q.strip().replace("!", "!!").replace("%", "!%").replace("_", "!_")
         source += " AND (l.name LIKE ? ESCAPE '!' OR c.serial LIKE ? ESCAPE '!')"
@@ -80,10 +98,11 @@ def certificates(
     q: str = "",
     sort: Sort = "issue_date",
     order: Order = "desc",
+    course_id: int | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
 ):
-    source, ordering, args = _query(actor["tenant_id"], q, sort, order)
+    source, ordering, args = _query(actor["tenant_id"], q, sort, order, course_id)
     with closing(db.connect()) as conn:
         conn.execute("BEGIN")  # Both SELECTs must see the same snapshot.
         total = conn.execute("SELECT COUNT(*) " + source, args).fetchone()[0]
@@ -112,9 +131,15 @@ def _csv_chunks(source, ordering, args):
 
 
 @router.get("/certificates/export")
-def export(actor: Actor, q: str = "", sort: Sort = "issue_date", order: Order = "desc"):
+def export(
+    actor: Actor,
+    q: str = "",
+    sort: Sort = "issue_date",
+    order: Order = "desc",
+    course_id: int | None = None,
+):
     return StreamingResponse(
-        _csv_chunks(*_query(actor["tenant_id"], q, sort, order)),
+        _csv_chunks(*_query(actor["tenant_id"], q, sort, order, course_id)),
         media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="certificates.csv"'},
     )

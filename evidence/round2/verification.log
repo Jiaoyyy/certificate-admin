@@ -1,0 +1,86 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.12.14, pytest-8.3.5, pluggy-1.7.0 -- /Users/jiaoyang/Desktop/ocean ai test/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/jiaoyang/Desktop/ocean ai test
+plugins: anyio-4.16.0
+collecting ... collected 25 items
+
+tests/test_export.py::test_csv_escaping_and_no_matches PASSED
+tests/test_export.py::test_a6_large_http_export /private/var/folders/p7/fjrn08_12l149pgrl_w7r71m0000gn/T/pytest-of-jiaoyang/pytest-15/test_a6_large_http_export0/large.sqlite | East: 100000 | East q=Lee: 90000 | West: 1
+macOS-27.2.1-arm64-arm-64bit 3.12.14 SQLite 3.53.1 quick before/after (2, 7, 2) (2, 7, 2)
+list 200 at +0.0341..0.0815s, export +0..0.1061s
+export 1: 0.1061s, 3690045 bytes, 90000 rows, 0 mismatches
+export 2: 0.1097s, 3690045 bytes, 90000 rows, 0 mismatches
+full asc 1: 0.1007s, 4150045 bytes, 100000 rows, 3 dates, 0 mismatches
+full asc 2: 0.1088s, 4150045 bytes, 100000 rows, 3 dates, 0 mismatches
+full desc 1: 0.1117s, 4150045 bytes, 100000 rows, 3 dates, 0 mismatches
+full desc 2: 0.1196s, 4150045 bytes, 100000 rows, 3 dates, 0 mismatches
+course 1: 0.1650s, 100000 latest rows, 0 serial mismatches
+PASSED
+tests/test_integration.py::test_restart_and_replay restart: replay identical, one replacement and intact old, audit ['issued', 'revoked']
+PASSED
+tests/test_integration.py::test_a2_uncommitted_same_worker_past_sqlite_timeout A2: same worker, 6.5s uncommitted, 200/200 identical, one operation
+PASSED
+tests/test_read.py::test_a1_read_boundaries PASSED
+tests/test_read.py::test_invalid[sort=unknown] PASSED
+tests/test_read.py::test_invalid[order=x] PASSED
+tests/test_read.py::test_invalid[page=0] PASSED
+tests/test_read.py::test_invalid[page_size=101] PASSED
+tests/test_read.py::test_search_by_serial_and_literal_metacharacters PASSED
+tests/test_read.py::test_a5_local_clock PASSED
+tests/test_read.py::test_a5_local_day_order_across_pages PASSED
+tests/test_read.py::test_course_latest_before_search_pagination_and_export PASSED
+tests/test_read.py::test_sydney_dst_boundaries PASSED
+tests/test_write.py::test_a1_no_cross_tenant_writes PASSED
+tests/test_write.py::test_a2_replay_a4_outcomes[sequential] PASSED
+tests/test_write.py::test_a2_replay_a4_outcomes[concurrent] PASSED
+tests/test_write.py::test_a3_course_and_body_conflict PASSED
+tests/test_write.py::test_a4_recoverable_collision_and_new_key PASSED
+tests/test_write.py::test_a7_reissue_once_under_two_keys_and_preserve_history PASSED
+tests/test_write.py::test_committed_replay_and_conflicts_do_not_need_writer_lock PASSED
+tests/test_write.py::test_migrate_legacy_preserves_rows_and_replay PASSED
+tests/test_write.py::test_migration_failure_after_drop_is_atomic PASSED
+tests/test_write.py::test_audit_failure_rolls_back_both_mutations PASSED
+tests/test_write.py::test_write_request_contract PASSED
+
+=============================== warnings summary ===============================
+.venv/lib/python3.12/site-packages/starlette/testclient.py:37
+  /Users/jiaoyang/Desktop/ocean ai test/.venv/lib/python3.12/site-packages/starlette/testclient.py:37: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 25 passed, 1 warning in 8.80s =========================
+
+> test
+> vitest run --reporter=verbose
+
+
+ RUN  v4.1.12 /Users/jiaoyang/Desktop/ocean ai test/frontend
+
+ ✓ src/App.test.jsx > 切换身份时忽略迟到响应，只显示当前租户本地时间 39ms
+ ✓ src/App.test.jsx > 列表错误可重试，空结果不保留旧记录 35ms
+ ✓ src/App.test.jsx > 第二页导出保留查询、排序和身份，排除分页，排序后回到首页 40ms
+ ✓ src/App.test.jsx > 发证禁止连点，网络失败重用原键和正文，逐人失败以新键重试 19ms
+ ✓ src/App.test.jsx > 详情撤销必须确认，取消无请求，成功同步更新详情与列表 21ms
+ ✓ src/App.test.jsx > 首屏等待课程，切课重置页码与批次，保留检索和排序并忽略迟到响应 31ms
+ ✓ src/App.test.jsx > 全部历史可检索旧证书、查看详情、导出无课程过滤，切课恢复本课最新 26ms
+ ✓ src/App.test.jsx > 已撤销学员重发后，本课最新刷新为新证书 16ms
+
+ Test Files  1 passed (1)
+      Tests  8 passed (8)
+   Start at  15:45:05
+   Duration  631ms (transform 34ms, setup 0ms, import 133ms, tests 227ms, environment 197ms)
+
+
+> build
+> vite build
+
+vite v7.3.8 building client environment for production...
+transforming...
+✓ 1668 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.41 kB │ gzip:  0.31 kB
+dist/assets/index-Ck-ORks8.css    6.55 kB │ gzip:  2.35 kB
+dist/assets/index-twN88IcP.js   235.57 kB │ gzip: 74.44 kB
+✓ built in 580ms

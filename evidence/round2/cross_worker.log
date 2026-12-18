@@ -1,0 +1,3 @@
+Separate worker, first uncommitted, duplicate 503 elapsed 5.1772
+Later retry identical 200
+Final operations, certificates, audits [1, 4, 4]

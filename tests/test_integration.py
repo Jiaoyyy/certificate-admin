@@ -28,7 +28,18 @@ def test_restart_and_replay(tmp_path, monkeypatch):
         assert again.get(path).json()["status"] == "revoked"
         assert again.post(url, json={}).json() == batch
         retry = again.post(url, headers={"Idempotency-Key": "new"}, json={}).json()
-        assert all(x["result"] == "skipped" for x in retry["outcomes"])
+        replacements = [x for x in retry["outcomes"] if x["result"] == "issued"]
+        assert len(replacements) == 1
+        assert replacements[0]["learner_id"] == issued[0]["learner_id"]
+        assert replacements[0]["serial"] != serial
+        assert again.post(url, json={}).json() == batch
+        assert again.post(path + "/revoke").json()["status"] == "revoked"
+        assert again.get("/api/certificates", params={"course_id": 1, "q": serial}).json()["total"] == 0
+        assert again.get("/api/certificates", params={"q": serial}).json()["total"] == 1
+        replacement = again.get("/api/certificates", params={
+            "course_id": 1, "q": replacements[0]["serial"]
+        }).json()["items"][0]
+        assert replacement["status"] == "valid" and replacement["id"] != cert_id
         export = again.get("/api/certificates/export", params={"q": serial})
         assert [r["serial"] for r in csv.DictReader(StringIO(export.text))] == [serial]
         bob = {"X-Actor": "bob@west.test"}
@@ -40,4 +51,51 @@ def test_restart_and_replay(tmp_path, monkeypatch):
             "SELECT action FROM audit WHERE certificate_id=? ORDER BY id", (cert_id,)
         )]
         assert actions == ["issued", "revoked"]
-        print("restart: replay identical, no reissue, audit", actions)
+        print("restart: replay identical, one replacement and intact old, audit", actions)
+
+def test_a2_uncommitted_same_worker_past_sqlite_timeout(client, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from backend import write
+
+    first_entered, release, duplicate_entered = Event(), Event(), Event()
+    original_issue = write.issue_one
+    original_lock = write.operation_lock
+
+    def hold_first(*args):
+        first_entered.set()
+        assert release.wait(15)
+        return original_issue(*args)
+
+    def watch_lock(scope):
+        if first_entered.is_set():
+            duplicate_entered.set()
+        return original_lock(scope)
+
+    monkeypatch.setattr(write, "issue_one", hold_first)
+    monkeypatch.setattr(write, "operation_lock", watch_lock)
+    headers = {"X-Actor": "alice@east.test", "Idempotency-Key": "slow"}
+
+    def send():
+        return client.post("/api/courses/1/issue", json={}, headers=headers)
+
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(send)
+        try:
+            assert first_entered.wait(3)
+            duplicate = pool.submit(send)
+            assert duplicate_entered.wait(3)
+            assert not duplicate.done()
+            # Hold beyond the real SQLite busy timeout. No caller can see dirty data.
+            assert not release.wait(6.5)
+            assert not duplicate.done()
+            with closing(db.connect()) as conn:
+                assert conn.execute("SELECT COUNT(*) FROM operations").fetchone()[0] == 0
+        finally:
+            release.set()
+        a, b = first.result(), duplicate.result()
+    assert a.status_code == b.status_code == 200 and a.json() == b.json()
+    with closing(db.connect()) as conn:
+        assert [conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                for table in ("operations", "certificates", "audit")] == [1, 4, 4]
+    print("A2: same worker, 6.5s uncommitted, 200/200 identical, one operation")

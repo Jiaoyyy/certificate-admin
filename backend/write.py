@@ -4,7 +4,9 @@ import json
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
+from threading import Lock
 from typing import Annotated
+from weakref import WeakValueDictionary
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -83,6 +85,17 @@ def replay(conn, course_id, scope, fingerprint):
     return json.loads(previous["result_json"])
 
 
+# Only coordinate live requests in this worker. The database remains authoritative.
+# Weak entries disappear when the last owner/waiter releases its reference.
+_inflight = WeakValueDictionary()
+_registry_lock = Lock()
+
+
+def operation_lock(scope):
+    with _registry_lock:
+        return _inflight.setdefault(scope, Lock())
+
+
 @router.post("/courses/{id}/issue")
 def issue(id: int, actor: Actor, key: Key, batch: Batch):
     tenant = actor["tenant_id"]
@@ -90,6 +103,16 @@ def issue(id: int, actor: Actor, key: Key, batch: Batch):
     fingerprint = hashlib.sha256(json.dumps(
         [id, batch.model_dump(exclude_unset=True)], sort_keys=True
     ).encode()).hexdigest()
+    # Wait outside SQLite so a slow first issue cannot exhaust a duplicate's
+    # busy timeout. Validate the course before waiting on another request.
+    with closing(db.connect()) as conn:
+        require_course(conn, tenant, id)
+    with operation_lock(scope):
+        return issue_serialized(actor, id, scope, fingerprint)
+
+
+def issue_serialized(actor, id, scope, fingerprint):
+    tenant = actor["tenant_id"]
     # A committed result stays immutable and readable during unrelated WAL writes.
     with closing(db.connect()) as conn:
         conn.execute("PRAGMA query_only=ON")

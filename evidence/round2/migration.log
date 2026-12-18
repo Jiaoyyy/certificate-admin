@@ -1,0 +1,3 @@
+Original DB read-only copy {'certificates': 6, 'operations': 9, 'audit': 6}
+Startup 1 identical rows and foreign keys OK
+Startup 2 identical rows and foreign keys OK

@@ -70,26 +70,38 @@ def require_course(conn, tenant, course_id):
         raise HTTPException(404, "未找到资源")
 
 
+def replay(conn, course_id, scope, fingerprint):
+    require_course(conn, scope[0], course_id)
+    previous = conn.execute(
+        "SELECT fingerprint,result_json FROM operations WHERE tenant_id=? AND actor_id=? AND key=?",
+        scope,
+    ).fetchone()
+    if previous is None:
+        return None
+    if previous["fingerprint"] != fingerprint:
+        raise HTTPException(409, "该幂等键已用于其他请求")
+    return json.loads(previous["result_json"])
+
+
 @router.post("/courses/{id}/issue")
 def issue(id: int, actor: Actor, key: Key, batch: Batch):
     tenant = actor["tenant_id"]
-    # Reject out-of-scope requests without waiting on another tenant's writer.
-    with closing(db.connect()) as conn:
-        require_course(conn, tenant, id)
+    scope = (tenant, actor["id"], key)
     fingerprint = hashlib.sha256(json.dumps(
         [id, batch.model_dump(exclude_unset=True)], sort_keys=True
     ).encode()).hexdigest()
+    # A committed result stays immutable and readable during unrelated WAL writes.
+    with closing(db.connect()) as conn:
+        conn.execute("PRAGMA query_only=ON")
+        conn.execute("BEGIN")
+        result = replay(conn, id, scope, fingerprint)
+        if result is not None:
+            return result
     with db.transaction() as conn:
-        require_course(conn, tenant, id)
-        scope = (tenant, actor["id"], key)
-        previous = conn.execute(
-            "SELECT fingerprint,result_json FROM operations WHERE tenant_id=? AND actor_id=? AND key=?",
-            scope,
-        ).fetchone()
-        if previous:
-            if previous["fingerprint"] != fingerprint:
-                raise HTTPException(409, "该幂等键已用于其他请求")
-            return json.loads(previous["result_json"])
+        # A competing first writer may have committed while we waited for the lock.
+        result = replay(conn, id, scope, fingerprint)
+        if result is not None:
+            return result
 
         op = conn.execute(
             """INSERT INTO operations(tenant_id,actor_id,key,fingerprint,result_json)
@@ -99,7 +111,7 @@ def issue(id: int, actor: Actor, key: Key, batch: Batch):
             """SELECT l.id,l.name,e.completed,c.id AS certified FROM enrollments e
                JOIN learners l ON e.tenant_id=l.tenant_id AND e.learner_id=l.id
                LEFT JOIN certificates c ON c.tenant_id=e.tenant_id
-                   AND c.course_id=e.course_id AND c.learner_id=e.learner_id
+                   AND c.course_id=e.course_id AND c.learner_id=e.learner_id AND c.status='valid'
                WHERE e.tenant_id=? AND e.course_id=? ORDER BY e.learner_id""",
             (tenant, id),
         ).fetchall()

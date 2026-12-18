@@ -44,9 +44,51 @@ def issue_date(issued_at: str, tz: str) -> str:
     return datetime.fromisoformat(issued_at).astimezone(ZoneInfo(tz)).date().isoformat()
 
 
+CERTIFICATES = """
+    CREATE TABLE IF NOT EXISTS certificates (
+        id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL,
+        course_id INTEGER NOT NULL, learner_id INTEGER NOT NULL,
+        serial TEXT NOT NULL UNIQUE, issued_at TEXT NOT NULL, issue_date TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('valid','revoked')),
+        UNIQUE(tenant_id,id),
+        FOREIGN KEY(tenant_id,course_id,learner_id)
+            REFERENCES enrollments(tenant_id,course_id,learner_id)
+    )
+"""
+
+
+def ensure_certificates(conn):
+    # Legacy table-level UNIQUE constraints cannot be dropped with DROP INDEX.
+    legacy = any(
+        [col["name"] for col in conn.execute("SELECT name FROM pragma_index_info(?) ORDER BY seqno",
+                                               (idx["name"],))]
+        == ["tenant_id", "course_id", "learner_id"]
+        for idx in conn.execute("PRAGMA index_list(certificates)")
+        if idx["unique"] and not idx["partial"]
+    )
+    if legacy:
+        conn.execute(CERTIFICATES.replace("IF NOT EXISTS certificates", "certificates_new"))
+        conn.execute("""INSERT INTO certificates_new
+                        SELECT id,tenant_id,course_id,learner_id,serial,issued_at,issue_date,status
+                        FROM certificates""")
+        conn.execute("DROP TABLE certificates")
+        conn.execute("ALTER TABLE certificates_new RENAME TO certificates")
+    else:
+        conn.execute(CERTIFICATES)
+    conn.execute("""CREATE UNIQUE INDEX IF NOT EXISTS certificate_valid
+                    ON certificates(tenant_id,course_id,learner_id) WHERE status='valid'""")
+    conn.execute("CREATE INDEX IF NOT EXISTS certificate_date ON certificates(tenant_id,issue_date,id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS certificate_serial ON certificates(tenant_id,serial)")
+    if legacy and conn.execute("PRAGMA foreign_key_check").fetchone():
+        raise sqlite3.IntegrityError("迁移后外键检查失败")
+
+
 def init_db():
     with closing(connect()) as conn:
         conn.execute("PRAGMA journal_mode=WAL")
+        # Only this private schema connection disables FK enforcement, allowing
+        # replacement of the audit parent. Any failure closes it without commit.
+        conn.execute("PRAGMA foreign_keys=OFF")
         conn.executescript("""
         BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS tenants (
@@ -71,17 +113,6 @@ def init_db():
             FOREIGN KEY(tenant_id,course_id) REFERENCES courses(tenant_id,id),
             FOREIGN KEY(tenant_id,learner_id) REFERENCES learners(tenant_id,id)
         );
-        CREATE TABLE IF NOT EXISTS certificates (
-            id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL,
-            course_id INTEGER NOT NULL, learner_id INTEGER NOT NULL,
-            serial TEXT NOT NULL UNIQUE, issued_at TEXT NOT NULL, issue_date TEXT NOT NULL,
-            status TEXT NOT NULL CHECK(status IN ('valid','revoked')),
-            UNIQUE(tenant_id,course_id,learner_id), UNIQUE(tenant_id,id),
-            FOREIGN KEY(tenant_id,course_id,learner_id)
-                REFERENCES enrollments(tenant_id,course_id,learner_id)
-        );
-        CREATE INDEX IF NOT EXISTS certificate_date ON certificates(tenant_id,issue_date,id);
-        CREATE INDEX IF NOT EXISTS certificate_serial ON certificates(tenant_id,serial);
         CREATE TABLE IF NOT EXISTS operations (
             id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, actor_id INTEGER NOT NULL,
             key TEXT NOT NULL, fingerprint TEXT NOT NULL, result_json TEXT NOT NULL,
@@ -95,5 +126,6 @@ def init_db():
             FOREIGN KEY(tenant_id,actor_id) REFERENCES admins(tenant_id,id),
             FOREIGN KEY(tenant_id,certificate_id) REFERENCES certificates(tenant_id,id)
         );
-        COMMIT;
         """)
+        ensure_certificates(conn)
+        conn.commit()

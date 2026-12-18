@@ -1,5 +1,6 @@
 """Verify replay and audit invariants against the actual per-test SQLite file."""
 import json
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from threading import Barrier
@@ -105,14 +106,115 @@ def test_a4_recoverable_collision_and_new_key(client, monkeypatch):
     assert rows("SELECT COUNT(*) FROM audit WHERE tenant_id=1") == [(3,)]
 
 
-def test_a7_once_and_no_reissue(client):
+def test_a7_reissue_once_under_two_keys_and_preserve_history(client):
+    original = issue(client).json()
     first = client.post(REVOKE, headers=ALICE)
     assert first.status_code == 200 and first.json()["status"] == "revoked"
+    before = snapshot()
+    assert issue(client).json() == original
+    assert snapshot() == before
+    barrier = Barrier(2)
+
+    def send(key):
+        barrier.wait(timeout=5)
+        return issue(client, key=key)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(send, ["new1", "new2"]))
+    assert all(response.status_code == 200 for response in responses)
+    outcomes = [r.json()["outcomes"] for r in responses]
+    assert all([o["learner_id"] for o in batch] == [1, 3, 4, 5] for batch in outcomes)
+    assert sorted(batch[0]["result"] for batch in outcomes) == ["issued", "skipped"]
     assert client.post(REVOKE, headers=ALICE).json() == first.json()
-    assert issue(client).json()["outcomes"][0]["reason"] == "already_certified"
-    assert rows("SELECT id,status FROM certificates WHERE learner_id=1") == [(1, "revoked")]
-    assert rows("""SELECT tenant_id,actor_id,action FROM audit WHERE certificate_id=1
-                   ORDER BY id""") == [(1, 1, "issued"), (1, 1, "revoked")]
+    assert issue(client).json() == original
+    old, new = rows("SELECT id,serial,status FROM certificates WHERE learner_id=1 ORDER BY id")
+    assert old == (1, "E-000001", "revoked")
+    assert new[0] != 1 and new[1] != old[1] and new[2] == "valid"
+    assert rows("""SELECT a.certificate_id,a.action FROM audit a
+                   JOIN certificates c ON c.id=a.certificate_id
+                   WHERE c.learner_id=1 ORDER BY a.id""") == [
+        (1, "issued"), (1, "revoked"), (new[0], "issued"),
+    ]
+    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+        with db.transaction() as conn:
+            conn.execute("UPDATE certificates SET status='valid' WHERE id=1")
+
+
+def test_committed_replay_and_conflicts_do_not_need_writer_lock(client):
+    result = issue(client).json()
+    before = snapshot()
+    with db.transaction():
+        replay = issue(client)
+        assert replay.status_code == 200 and replay.json() == result
+        assert issue(client, note="changed").status_code == 409
+        assert issue(client, course=3).status_code == 409
+        assert issue(client, actor=BOB).status_code == 404
+        assert issue(client, course=2).status_code == 404
+    assert snapshot() == before
+
+
+@pytest.fixture
+def legacy(client):
+    original = issue(client).json()
+    assert client.post(REVOKE, headers=ALICE).status_code == 200
+    with closing(db.connect()) as conn:
+        conn.executescript("""
+            PRAGMA foreign_keys=OFF;
+            BEGIN IMMEDIATE;
+            CREATE TABLE legacy_certificates (
+                id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL,
+                course_id INTEGER NOT NULL, learner_id INTEGER NOT NULL,
+                serial TEXT NOT NULL UNIQUE, issued_at TEXT NOT NULL, issue_date TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('valid','revoked')),
+                UNIQUE(tenant_id,course_id,learner_id), UNIQUE(tenant_id,id),
+                FOREIGN KEY(tenant_id,course_id,learner_id)
+                    REFERENCES enrollments(tenant_id,course_id,learner_id)
+            );
+            INSERT INTO legacy_certificates SELECT * FROM certificates;
+            DROP TABLE certificates;
+            ALTER TABLE legacy_certificates RENAME TO certificates;
+            CREATE INDEX certificate_date ON certificates(tenant_id,issue_date,id);
+            CREATE INDEX certificate_serial ON certificates(tenant_id,serial);
+            COMMIT;
+        """)
+    return original
+
+
+def test_migrate_legacy_preserves_rows_and_replay(client, legacy):
+    before = snapshot()
+    for _ in range(2):
+        db.init_db()
+        seed.seed()
+        assert issue(client).json() == legacy
+        assert snapshot() == before
+        assert rows("PRAGMA foreign_key_check") == []
+        assert rows("PRAGMA foreign_keys") == [(1,)]
+        assert len(rows("PRAGMA foreign_key_list(certificates)")) == 3
+        assert rows("SELECT name FROM pragma_index_list('certificates') WHERE partial=1") == [
+            ("certificate_valid",)
+        ]
+    assert issue(client, key="replacement").json()["outcomes"][0]["result"] == "issued"
+    assert rows("PRAGMA foreign_key_check") == []
+
+
+def test_migration_failure_after_drop_is_atomic(legacy, monkeypatch):
+    before = snapshot()
+    schema = rows("SELECT * FROM sqlite_master ORDER BY name")
+    conn = db.connect()
+
+    def deny_rename(action, *args):
+        if action == sqlite3.SQLITE_ALTER_TABLE:
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    conn.set_authorizer(deny_rename)
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "connect", lambda: conn)
+        with pytest.raises(sqlite3.DatabaseError, match="not authorized"):
+            db.init_db()
+    assert rows("SELECT * FROM sqlite_master ORDER BY name") == schema
+    assert snapshot() == before
+    assert rows("PRAGMA foreign_key_check") == []
 
 
 def test_audit_failure_rolls_back_both_mutations(client):

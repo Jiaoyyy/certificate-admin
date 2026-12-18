@@ -1,0 +1,3 @@
+committed replay 503 5.1583 seconds, conflict 503 5.1663 seconds, identical False
+second completed before commit True visible counts (0, 2, 2)
+uncommitted first 200 6.511 second 503 5.1979 identical False later replay identical True final operations, certificates, audit (1, 4, 4)

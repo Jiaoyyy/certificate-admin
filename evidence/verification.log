@@ -1,0 +1,75 @@
+Checked 6 packages in 12ms
+npm warn deprecated whatwg-encoding@3.1.1: Use @exodus/bytes instead for a more spec-conformant and faster implementation
+
+added 100 packages in 1s
+npm warn install-scripts 2 packages have install scripts not yet covered by allowScripts:
+npm warn install-scripts   esbuild@0.28.2 (postinstall: node install.js)
+npm warn install-scripts   fsevents@2.3.3 (install: (install scripts present))
+npm warn install-scripts
+npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+============================= test session starts ==============================
+platform darwin -- Python 3.12.14, pytest-8.3.5, pluggy-1.7.0 -- /Users/jiaoyang/Desktop/ocean ai test/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/jiaoyang/Desktop/ocean ai test
+plugins: anyio-4.16.0
+collecting ... collected 19 items
+
+tests/test_export.py::test_csv_escaping_and_no_matches PASSED
+tests/test_export.py::test_a6_large_http_export /private/var/folders/p7/fjrn08_12l149pgrl_w7r71m0000gn/T/pytest-of-jiaoyang/pytest-10/test_a6_large_http_export0/large.sqlite | East: 100000 | East q=Lee: 90000 | West: 1
+macOS-27.2.1-arm64-arm-64bit 3.12.14 SQLite 3.53.1 quick before/after (2, 7, 2) (2, 7, 2)
+list 200 at +0.0384..0.0891s, export +0..0.1144s
+export 1: 0.1144s, 3690045 bytes, 90000 rows, 0 mismatches
+export 2: 0.1121s, 3690045 bytes, 90000 rows, 0 mismatches
+PASSED
+tests/test_integration.py::test_restart_and_replay restart: replay identical, no reissue, audit ['issued', 'revoked']
+PASSED
+tests/test_read.py::test_a1_read_boundaries PASSED
+tests/test_read.py::test_invalid[sort=unknown] PASSED
+tests/test_read.py::test_invalid[order=x] PASSED
+tests/test_read.py::test_invalid[page=0] PASSED
+tests/test_read.py::test_invalid[page_size=101] PASSED
+tests/test_read.py::test_search_by_serial_and_literal_metacharacters PASSED
+tests/test_read.py::test_a5_local_clock PASSED
+tests/test_read.py::test_a5_local_day_order_across_pages PASSED
+tests/test_write.py::test_a1_no_cross_tenant_writes PASSED
+tests/test_write.py::test_a2_replay_a4_outcomes[sequential] PASSED
+tests/test_write.py::test_a2_replay_a4_outcomes[concurrent] PASSED
+tests/test_write.py::test_a3_course_and_body_conflict PASSED
+tests/test_write.py::test_a4_recoverable_collision_and_new_key PASSED
+tests/test_write.py::test_a7_once_and_no_reissue PASSED
+tests/test_write.py::test_audit_failure_rolls_back_both_mutations PASSED
+tests/test_write.py::test_write_request_contract PASSED
+
+=============================== warnings summary ===============================
+.venv/lib/python3.12/site-packages/starlette/testclient.py:37
+  /Users/jiaoyang/Desktop/ocean ai test/.venv/lib/python3.12/site-packages/starlette/testclient.py:37: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 19 passed, 1 warning in 1.23s =========================
+
+> test
+> vitest run
+
+
+ RUN  v4.1.12 /Users/jiaoyang/Desktop/ocean ai test/frontend
+
+
+ Test Files  1 passed (1)
+      Tests  5 passed (5)
+   Start at  15:01:20
+   Duration  427ms (transform 30ms, setup 0ms, import 97ms, tests 153ms, environment 118ms)
+
+
+> build
+> vite build
+
+vite v7.3.8 building client environment for production...
+transforming...
+✓ 1668 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.41 kB │ gzip:  0.31 kB
+dist/assets/index-BifZUXC8.css    6.13 kB │ gzip:  2.26 kB
+dist/assets/index-J3WtDVq2.js   234.73 kB │ gzip: 74.10 kB
+✓ built in 548ms

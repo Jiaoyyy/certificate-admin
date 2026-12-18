@@ -1,6 +1,6 @@
 # 项目协作约定
 
-用户担任技术负责人，主 Agent 负责 OpenSpec、契约、集成及验证。当前仅限规范与设计。负责人明确批准后才能实施，三个子 Agent 的写入范围见 certificate-admin-console 的 design.md。涉及共享契约的改动先交主 Agent 协调。
+用户担任技术负责人，主 Agent 负责 OpenSpec、契约、集成及验证。负责人已批准 D1–D4 和并行实施，三个子 Agent 的写入范围见 certificate-admin-console 的 design.md。涉及共享契约的改动先交主 Agent 协调。
 
 测试题仅使用第 1–5、7–9 节。第 6 节及 written-answers.md 完全由用户独立处理，所有 Agent 不读取、不撰写、不审核。禁止将该文件纳入 AI 上下文。
 
